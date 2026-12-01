@@ -66,6 +66,30 @@ def backing_info(path: str):
     k, conf = tune.key_from_music(str(src))
     return {"path": str(src), "name": src.name, "duration": dur, "key": k, "key_label": tune.label(k), "sure": conf > 0.05, "play": f"/api/file/{play.name}"}
 
+class SongPath(BaseModel):
+    path: str
+
+@app.post("/api/karaoke/start")
+def karaoke_start(j: SongPath):
+    """Take the singer's voice out of a song (runs in the background; poll /api/karaoke/status)."""
+    import karaoke
+    if not Path(j.path).is_file(): raise HTTPException(404, "File not found.")
+    return karaoke.start(j.path)
+
+@app.get("/api/karaoke/status")
+def karaoke_status(path: str):
+    import karaoke
+    return karaoke.status(path)
+
+@app.get("/api/lyrics")
+def song_lyrics(path: str, q: str = ""):
+    """Lyrics for a song: from the search words given, else from the file's title/artist tags or its name."""
+    import karaoke
+    t = karaoke.tags(path)
+    query = q.strip() or " ".join(x for x in (t.get("title"), t.get("artist")) if x)
+    r = karaoke.lyrics(query, engine.probe(path)[0])
+    return {**r, "query": query}
+
 @app.get("/api/setup")
 def setup():
     lib = {k: [{"name": p.stem, "path": str(p)} for p in sorted((LIB / k).glob("*")) if p.suffix.lower() in (".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg")]

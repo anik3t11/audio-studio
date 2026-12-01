@@ -49,6 +49,15 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
 @media(max-width:640px){.grid{grid-template-columns:1fr}}
+.lyr{background:#0b0d11;border:1px solid var(--line);border-radius:12px;padding:20px 16px;text-align:center;margin-bottom:16px;min-height:170px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+.lyr .p{color:#565c68;font-size:16px;min-height:22px}
+.lyr .c{font-size:27px;font-weight:750;color:var(--pink);line-height:1.25;min-height:34px}
+.lyr .n{color:#b8bcc5;font-size:19px;min-height:24px}
+.lyr .n2{color:#6b717c;font-size:16px;min-height:22px}
+.lyr .cd{color:var(--acc);font-size:15px;font-weight:600;min-height:20px}
+.lyr.plain{display:block;max-height:260px;overflow:hidden;text-align:center;font-size:18px;line-height:1.7;color:#c9ccd3;white-space:pre-line}
+.chk{display:flex;gap:8px;align-items:center;margin-top:8px}
+input[type=text],textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 #status{margin-top:14px;color:var(--dim);font-size:14px;min-height:20px}
 #status.err{color:var(--bad)}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s .8s linear infinite;margin-right:6px;vertical-align:-1px}
@@ -61,12 +70,21 @@ select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid 
 <main>
   <div class="card">
     <h2>1 · Pick the song</h2>
-    <div class="row"><button class="primary" id="pickSong">🎵 Choose the song's music…</button><span class="hint">A karaoke or instrumental version (MP3, M4A, WAV, even a video). Or skip it and sing on your own.</span></div>
+    <div class="row"><button class="primary" id="pickSong">🎵 Choose a song…</button><span class="hint">Any song you have (MP3, M4A, WAV, even a video). The singer's voice is taken out for you and the lyrics are found.</span></div>
     <div class="song" id="songBox" style="display:none"><span class="icon">🎶</span><div style="flex:1;min-width:0"><b id="songName"></b><span class="hint" id="songMeta"></span></div><button id="noSong" title="Sing without music">✕</button></div>
+    <div id="karBox" style="display:none;margin-top:6px">
+      <label class="chk"><input type="checkbox" id="removeOn" checked> <b>Remove the singer's voice</b> <span class="hint">(untick if it's already a karaoke track)</span></label>
+      <div class="row" id="sepRow" style="margin:6px 0 0 26px"><div class="bar" style="flex:1;min-width:160px"><div id="sepBar" style="background:var(--pink)"></div></div><span class="hint" id="sepText"></span></div>
+      <label class="chk"><input type="checkbox" id="guideOn"> Hear the original singer softly in my headphones (helps you learn the song; not in the saved song)</label>
+      <div class="label" style="margin-top:16px">Lyrics <span id="lyrState"></span></div>
+      <div class="row"><input type="text" id="lyrQ" placeholder="Song name + singer" style="flex:1;min-width:200px"><button id="lyrSearch">🔎 Find lyrics</button><button id="lyrPasteBtn">Paste my own</button></div>
+      <div id="lyrPaste" style="display:none;margin-top:8px"><textarea id="lyrText" rows="6" style="width:100%" placeholder="Paste the lyrics here, one line per line. If they have [00:12.34] times (an .lrc file), they'll scroll in time."></textarea><button id="lyrUse" style="margin-top:6px">Use these lyrics</button></div>
+    </div>
   </div>
 
   <div class="card">
     <h2>2 · Sing</h2>
+    <div class="lyr" id="lyrRec" style="display:none"></div>
     <button id="recBig">🎤<br>Start singing</button>
     <div id="recInfo">
       <div id="recTime" style="display:none">0:00</div>
@@ -80,6 +98,7 @@ select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid 
 
   <div class="card" id="take">
     <h2>3 · Your song</h2>
+    <div class="lyr" id="lyrPlay" style="display:none"></div>
     <div class="player">
       <button id="playBtn" disabled>▶</button>
       <div id="wavebox"><canvas id="wave"></canvas></div>
@@ -112,7 +131,7 @@ select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid 
 <script>
 const $ = id => document.getElementById(id);
 const fmt = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
-let S = {}, BK = null, take = null, mode = "35", rendering = 0, timer = null;
+let S = {}, BK = null, SONG = null, SEP = null, GUIDE = null, LYR = null, take = null, mode = "35", rendering = 0, timer = null;
 function status(t, err=false, spin=false){ $("status").innerHTML = (spin?'<span class="spin"></span>':'') + t; $("status").classList.toggle("err", err); }
 
 fetch("/api/setup").then(r => r.json()).then(s => {
@@ -121,22 +140,92 @@ fetch("/api/setup").then(r => r.json()).then(s => {
 });
 
 // ---- 1 · the song ----
+const waiting = () => SONG && $("removeOn").checked && !SEP;      // the voice is still being taken out
+function useBacking(){ BK = !SONG ? null : $("removeOn").checked ? SEP : SONG; showSong(); }
 function showSong(){
-  $("songBox").style.display = BK ? "flex" : "none";
-  if (BK){ $("songName").textContent = BK.name; $("songMeta").textContent = `${fmt(BK.duration)} · key ${BK.key_label}${BK.sure ? "" : " (not sure)"}`; }
-  $("recBig").innerHTML = BK ? "🎤<br>Start singing" : "🎤<br>Start singing<br><small style='font-weight:500'>(no music)</small>";
+  $("songBox").style.display = SONG ? "flex" : "none"; $("karBox").style.display = SONG ? "block" : "none";
+  if (SONG){ $("songName").textContent = SONG.name; $("songMeta").textContent = `${fmt(SONG.duration)} · key ${(BK || SONG).key_label}${(BK || SONG).sure ? "" : " (not sure)"}`; }
+  $("sepRow").style.display = SONG && $("removeOn").checked ? "flex" : "none";
+  $("guideOn").disabled = !GUIDE; $("guideOn").parentNode.style.opacity = GUIDE ? 1 : .5;
+  if (rec && rec.state === "recording") return;
+  $("recBig").disabled = waiting();
+  $("recBig").innerHTML = waiting() ? "⏳<br>Getting the<br>music ready" : BK ? "🎤<br>Start singing" : "🎤<br>Start singing<br><small style='font-weight:500'>(no music)</small>";
+  showLyrics($("lyrRec"), -1);
 }
 $("pickSong").onclick = async () => {
   const r = await fetch("/api/open-backing", {method: "POST"});
   if (!r.ok) return alert((await r.json().catch(()=>({}))).detail || "Couldn't open that file.");
   const j = await r.json(); if (j.cancelled) return;
-  BK = j; showSong(); if (take) schedule(0);
+  SONG = j; SEP = null; GUIDE = null; LYR = null; $("guideOn").checked = false; useBacking();
+  if ($("removeOn").checked) separate();
+  findLyrics("");
 };
-$("noSong").onclick = () => { BK = null; showSong(); if (take) schedule(0); };
-showSong();
+$("noSong").onclick = () => { SONG = SEP = GUIDE = LYR = null; useBacking(); };
+$("removeOn").onchange = () => { if ($("removeOn").checked && SONG && !SEP) separate(); useBacking(); };
+async function separate(){
+  const song = SONG;
+  $("sepBar").style.width = "0%"; $("sepText").textContent = "Taking the singer's voice out… (about a minute; only the first time)";
+  const r = await fetch("/api/karaoke/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: song.path})});
+  if (!r.ok){ $("sepText").textContent = "Couldn't start: " + ((await r.json().catch(()=>({}))).detail || r.status); return; }
+  for (;;){
+    if (SONG !== song) return;                                        // another song was picked meanwhile
+    const st = await (await fetch("/api/karaoke/status?path=" + encodeURIComponent(song.path))).json();
+    $("sepBar").style.width = Math.round(st.progress * 100) + "%";
+    if (st.state === "error"){ $("sepText").textContent = "⚠️ Couldn't remove the voice: " + (st.error || "unknown error"); return; }
+    if (st.state === "done"){
+      const [m, v] = await Promise.all([st.music, st.voice].map(p => fetch("/api/backing?path=" + encodeURIComponent(p)).then(r => r.json())));
+      if (SONG !== song) return;
+      SEP = {...m, name: song.name}; GUIDE = v;
+      $("sepText").textContent = "✅ Singer's voice removed"; useBacking(); return;
+    }
+    $("sepText").textContent = `Taking the singer's voice out… ${Math.round(st.progress * 100)}%`;
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+async function findLyrics(q){
+  const song = SONG; $("lyrState").innerHTML = '<span class="spin"></span>searching…';
+  const r = await fetch(`/api/lyrics?path=${encodeURIComponent(song.path)}&q=${encodeURIComponent(q)}`);
+  if (SONG !== song) return;
+  const j = r.ok ? await r.json() : {found: false, error: "Couldn't search for lyrics."};
+  if (j.query && !q) $("lyrQ").value = j.query;
+  if (!j.found){ LYR = null; $("lyrState").textContent = j.error; showSong(); return; }
+  LYR = {lines: j.lines, synced: j.synced};
+  $("lyrState").textContent = `✅ ${j.title} · ${j.artist}` + (j.synced ? (j.length_matches ? " · in time with the song" : " · ⚠️ for a slightly different version: timing may be off") : " · not timed (they'll scroll slowly)");
+  showSong();
+}
+$("lyrSearch").onclick = () => SONG && findLyrics($("lyrQ").value);
+$("lyrQ").onkeydown = e => { if (e.key === "Enter") $("lyrSearch").click(); };
+$("lyrPasteBtn").onclick = () => { $("lyrPaste").style.display = $("lyrPaste").style.display === "none" ? "block" : "none"; };
+$("lyrUse").onclick = () => {
+  const text = $("lyrText").value.trim(); if (!text) return;
+  const timed = [];
+  for (const line of text.split("\n")){ const ts = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)]; const words = line.replace(/\[[^\]]*\]/g, "").trim(); for (const m of ts) timed.push({t: +m[1] * 60 + +m[2], text: words}); }
+  LYR = timed.length ? {lines: timed.sort((a, b) => a.t - b.t), synced: true} : {lines: text.split("\n").map(t => ({t: null, text: t.trim()})), synced: false};
+  $("lyrState").textContent = timed.length ? "✅ your lyrics, timed" : "✅ your lyrics (not timed: they'll scroll slowly)";
+  $("lyrPaste").style.display = "none"; showSong();
+};
+
+// ---- lyrics on screen ----
+const esc = t => t.replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+function showLyrics(box, t, lyr = LYR, dur = (BK || SONG)?.duration || 0){     // t = seconds into the song (−1 = not playing)
+  if (!lyr || !lyr.lines.length){ box.style.display = "none"; return; }
+  box.style.display = "";
+  if (!lyr.synced){                                                 // untimed: scroll through them with the song
+    box.className = "lyr plain";
+    if (box.dataset.n != lyr.lines.length){ box.innerHTML = lyr.lines.map(l => esc(l.text) || "&nbsp;").join("<br>"); box.dataset.n = lyr.lines.length; }
+    box.scrollTop = t > 0 && dur ? (box.scrollHeight - box.clientHeight) * Math.min(1, t / dur) : 0; return;
+  }
+  box.className = "lyr"; box.dataset.n = "";
+  const L = lyr.lines; let i = -1; for (let k = 0; k < L.length; k++) if (L[k].t <= t + 0.15) i = k;
+  const line = k => (k >= 0 && k < L.length ? esc(L[k].text) || "♪" : "");
+  const soon = i < L.length - 1 ? L[i + 1].t - t : 99;
+  const cd = t >= 0 && (i < 0 || L[i].text === "") && soon <= 4 ? `get ready… ${Math.ceil(soon)}` : t >= 0 && i < 0 ? "♪ music intro ♪" : "";
+  box.innerHTML = `<div class="p">${line(i - 1)}</div><div class="cd">${cd}</div><div class="c">${i >= 0 ? line(i) : ""}</div><div class="n">${line(i + 1)}</div><div class="n2">${line(i + 2)}</div>`;
+}
+
 
 // ---- 2 · record ----
-let rec = null, chunks = [], stream = null, music = null, tick = null, t0 = 0, syncMs = null, outLat = 0, keep = true, ctx = null;
+let recLyr = null, recSong = null, rec = null, chunks = [], stream = null, music = null, tick = null, t0 = 0, syncMs = null, outLat = 0, keep = true, ctx = null;
 $("recBig").onclick = () => rec ? stopRec(true) : startRec();
 async function startRec(){
   pause();
@@ -148,9 +237,11 @@ async function startRec(){
   rec = new MediaRecorder(stream, {mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : ""});
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec.onstop = upload;
+  recLyr = LYR; recSong = SONG;
   if (BK){
     music = new Audio(BK.play); music.volume = 0.85;
-    rec.onstart = () => { const s = performance.now(); music.onplaying = () => { syncMs = performance.now() - s; music.onplaying = null; }; music.play(); };
+    const guide = GUIDE && $("guideOn").checked && BK === SEP ? new Audio(GUIDE.play) : null; if (guide){ guide.volume = 0.3; music.guide = guide; }
+    rec.onstart = () => { const s = performance.now(); music.onplaying = () => { syncMs = performance.now() - s; music.onplaying = null; if (guide) guide.currentTime = music.currentTime; }; music.play(); if (guide) guide.play(); };
     music.onended = () => setTimeout(() => rec && stopRec(true), 1500);       // song over: stop by itself
   }
   rec.start(500); t0 = Date.now();
@@ -161,11 +252,11 @@ async function startRec(){
     const s = (Date.now() - t0) / 1000; $("recTime").textContent = fmt(s); if (s > 600) stopRec(true);
     an.getByteTimeDomainData(buf); let pk = 0; for (const v of buf) pk = Math.max(pk, Math.abs(v - 128) / 128);
     $("micBar").style.width = Math.min(100, pk * 140) + "%"; $("micBar").style.background = pk > 0.9 ? "var(--bad)" : "var(--acc2)";
-    if (music && BK) $("songBar").style.width = Math.min(100, music.currentTime / BK.duration * 100) + "%";
+    if (music && BK){ $("songBar").style.width = Math.min(100, music.currentTime / BK.duration * 100) + "%"; showLyrics($("lyrRec"), music.currentTime); }
   }, 80);
 }
 function stopRec(k){
-  keep = k; clearInterval(tick); if (music){ music.pause(); music.onended = null; }
+  keep = k; clearInterval(tick); if (music){ music.pause(); music.onended = null; if (music.guide) music.guide.pause(); }
   rec.stop(); stream.getTracks().forEach(t => t.stop()); ctx.close();
   $("recBig").classList.remove("on"); showSong(); $("recLive").style.display = "none"; $("recTime").style.display = "none";
   $("recHint").innerHTML = "🎧 Wear <b>wired headphones</b>: the music plays in them while you sing, and it won't leak into your mic. The recording stops by itself when the song ends.";
@@ -178,7 +269,7 @@ async function upload(){
   const fd = new FormData(); fd.append("f", new Blob(chunks, {type: "audio/webm"}), name);
   const r = await fetch("/api/upload", {method: "POST", body: fd});
   if (!r.ok) return status((await r.json().catch(()=>({}))).detail || "Couldn't load the recording.", true);
-  take = await r.json(); take.auto = withMusic ? Math.round(syncMs + outLat) : 0; take.song = BK;
+  take = await r.json(); take.auto = withMusic ? Math.round(syncMs + outLat) : 0; take.song = BK; take.lyr = recLyr; take.title = recSong ? recSong.name.replace(/\.[^.]+$/, "") : "My singing";
   $("nudge").value = 0; $("nudgeV").textContent = "0 ms";
   take.scrollIntoView && $("take").scrollIntoView({behavior: "smooth", block: "start"});
   drawWave(); schedule(0);
@@ -188,7 +279,7 @@ async function upload(){
 function params(){
   const v = S.sing_voice || {};
   const echo = +$("echo").value;
-  return {...v, space: echo, echo: 10, title: take.song ? `${take.song.name.replace(/\.[^.]+$/, "")}` : "My singing",
+  return {...v, space: echo, echo: 10, title: take.title,
     advanced: null, voice_gain: +$("vol").value,
     tune: {on: mode !== "off", key: $("keySel").value, amount: mode === "off" ? 0 : +mode},
     backing: take.song ? {path: take.song.path, level: +$("lev").value, offset_ms: take.auto + +$("nudge").value} : null};
@@ -213,6 +304,7 @@ function pause(){ $("aud").pause(); $("playBtn").textContent = "▶"; }
 $("playBtn").onclick = () => $("aud").paused ? play() : pause();
 $("aud").onended = () => { $("playBtn").textContent = "▶"; drawWave(); };
 let raf; function loop(){ cancelAnimationFrame(raf); drawWave(); if (!$("aud").paused) raf = requestAnimationFrame(loop); }
+function playLyrics(){ if (take) showLyrics($("lyrPlay"), take.song ? $("aud").currentTime - (take.auto + +$("nudge").value) / 1000 : -1, take.lyr, take.song?.duration); }
 function drawWave(){
   if (!take) return;
   const c = $("wave"), dpr = devicePixelRatio || 1, w = c.clientWidth, h = 84; c.width = w * dpr; c.height = h * dpr;
@@ -220,7 +312,7 @@ function drawWave(){
   const pk = take.peaks, n = pk.length, now = $("aud").currentTime || 0, px = now / take.duration * w;
   for (let i = 0; i < n; i++){ const x = i / n * w, y = Math.max(1, pk[i] * (h / 2 - 4)); g.fillStyle = x <= px ? "#e86aa6" : "#4a5160"; g.fillRect(x, h / 2 - y, Math.max(1, w / n - .4), y * 2); }
   g.fillStyle = "#fff"; g.fillRect(px, 0, 2, h);
-  $("times").textContent = `${fmt(now)} / ${fmt(take.duration)}`;
+  $("times").textContent = `${fmt(now)} / ${fmt(take.duration)}`; playLyrics();
 }
 $("wavebox").onclick = e => { if (!take || !$("aud").src) return; const r = $("wave").getBoundingClientRect(); $("aud").currentTime = (e.clientX - r.left) / r.width * take.duration; if ($("aud").paused) play(); else drawWave(); };
 addEventListener("resize", drawWave);
@@ -245,6 +337,7 @@ $("saveBtn").onclick = async () => {
   $("status").innerHTML = `🎉 Saved <b>${j.name}</b> in Desktop › Audio Studio Exports · <a href="#" id="rev" style="color:var(--acc)">Show in Finder</a>`; $("status").classList.remove("err");
   $("rev").onclick = e => { e.preventDefault(); fetch("/api/reveal", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: j.out})}); };
 };
+showSong();          // last, once every variable above exists
 </script>
 </body>
 </html>
