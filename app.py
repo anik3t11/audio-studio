@@ -23,6 +23,9 @@ def info(path):
 @app.get("/")
 def index(): return HTMLResponse((ROOT / "web" / "index.html").read_text())
 
+@app.get("/sing")
+def sing(): return HTMLResponse((ROOT / "web" / "sing.html").read_text())
+
 @app.post("/api/open")
 def open_file():
     r = subprocess.run(["osascript", "-e", 'POSIX path of (choose file with prompt "Choose a video or audio file")'], capture_output=True, text=True)
@@ -69,7 +72,7 @@ def setup():
            for k in ("Music", "Ambience", "My sounds")}
     mine = json.loads(MINE.read_text()) if MINE.exists() else {}
     import tune
-    return {"keys": tune.KEYS, "presets": engine.PRESETS, "styles": engine.STYLE_PRESETS, "mine": mine, "loudness": list(engine.LOUDNESS), "library": lib}
+    return {"keys": tune.KEYS, "sing_voice": engine.SING_VOICE, "presets": engine.PRESETS, "styles": engine.STYLE_PRESETS, "mine": mine, "loudness": list(engine.LOUDNESS), "library": lib}
 
 class Job(BaseModel):
     path: str
@@ -80,6 +83,7 @@ class Job(BaseModel):
     trim_in: float | None = None              # In/Out points (seconds); None = the whole file
     trim_out: float | None = None
     bed_at: float | None = None               # preview: where the music loop is at this window
+    label: str = "enhanced"                   # file name ending on export ("my cover" from the Sing page)
 
 @app.post("/api/preview")
 def preview(j: Job):
@@ -117,8 +121,11 @@ def export(j: Job):
     ext = {"mp4": ".mp4", "wav": ".wav", "mp3": ".mp3", "m4a": ".m4a"}.get(j.fmt) or (".mp4" if vid else src.suffix.lower() if src.suffix.lower() in (".wav", ".mp3", ".m4a") else ".m4a")
     if ext == ".mp4" and not vid: ext = ".m4a"
     EXPORTS.mkdir(exist_ok=True)
-    out = EXPORTS / f"{src.stem} - enhanced{ext}"; n = 2
-    while out.exists(): out = EXPORTS / f"{src.stem} - enhanced {n}{ext}"; n += 1
+    label = "".join(c for c in j.label if c.isalnum() or c in " -_")[:40].strip() or "enhanced"
+    stem = j.params.get("title") or src.stem
+    stem = "".join(c for c in stem if c.isalnum() or c in " -_()")[:60].strip() or src.stem
+    out = EXPORTS / f"{stem} - {label}{ext}"; n = 2
+    while out.exists(): out = EXPORTS / f"{stem} - {label} {n}{ext}"; n += 1
     dur = engine.probe(src)[0]
     a = max(0.0, j.trim_in or 0.0); b = min(dur, j.trim_out if j.trim_out is not None else dur)
     if b - a < 0.5: raise HTTPException(400, "The part between In and Out is too short.")

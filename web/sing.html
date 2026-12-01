@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sing · Audio Studio</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--text:#e9e6df;--dim:#9aa0ab;--acc:#f0b54a;--acc2:#5ec2b7;--bad:#e5735c;--pink:#e86aa6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 22px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:18px;margin:0;font-weight:650}
+header .tag{color:var(--dim);font-size:13px}
+.tabs{display:flex;gap:4px;margin-left:auto}
+.tabs a{color:var(--dim);text-decoration:none;padding:7px 13px;border-radius:8px;border:1px solid transparent;font-weight:600;font-size:14px}
+.tabs a:hover{color:var(--text)}
+.tabs a.on{color:var(--text);background:var(--panel2);border-color:var(--line)}
+main{max-width:820px;margin:auto;padding:20px 22px 60px;display:flex;flex-direction:column;gap:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:0 0 12px;font-weight:600}
+button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 15px;cursor:pointer}
+button:hover{border-color:#3d4452}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--acc);color:#1b1407;border-color:var(--acc);font-weight:650}
+.hint{color:var(--dim);font-size:13px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.song{display:flex;gap:12px;align-items:center;margin-top:12px;padding:12px;background:var(--panel2);border-radius:10px}
+.song .icon{font-size:26px}
+.song b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:520px}
+#recBig{width:150px;height:150px;border-radius:50%;border:0;background:radial-gradient(circle at 35% 30%,#ff8a7a,var(--bad));color:#fff;font-size:17px;font-weight:700;box-shadow:0 8px 30px rgba(229,115,92,.35);display:block;margin:6px auto 12px}
+#recBig.on{background:radial-gradient(circle at 35% 30%,#555,#2b2b2b);box-shadow:0 0 0 6px rgba(229,115,92,.35);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 14px rgba(229,115,92,.12)}}
+#recInfo{text-align:center}
+#recTime{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden}
+.bar div{height:8px;width:0;background:var(--acc2)}
+#take{display:none}
+.player{display:flex;gap:14px;align-items:center}
+#playBtn{width:56px;height:56px;border-radius:50%;font-size:20px;padding:0;background:var(--acc);color:#1b1407;border:0;flex:none}
+#wavebox{flex:1;position:relative;height:84px;cursor:pointer}
+#wave{width:100%;height:84px;display:block}
+#times{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px;min-width:92px;text-align:right}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;border-radius:0;padding:10px 16px;background:var(--panel2)}
+.seg button.on{background:var(--pink);color:#1a0b12;font-weight:700}
+.label{font-weight:650;margin:16px 0 6px;display:flex;justify-content:space-between;align-items:baseline}
+.label span{color:var(--acc);font-size:13px;font-weight:600}
+input[type=range]{width:100%;accent-color:var(--acc)}
+select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}
+@media(max-width:640px){.grid{grid-template-columns:1fr}}
+#status{margin-top:14px;color:var(--dim);font-size:14px;min-height:20px}
+#status.err{color:var(--bad)}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--dim);border-top-color:transparent;border-radius:50%;animation:s .8s linear infinite;margin-right:6px;vertical-align:-1px}
+@keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<header><h1>🎤 Sing</h1><span class="tag">Just for fun: sing over a song, auto-tune your voice, save it.</span>
+  <nav class="tabs"><a href="/">🎙️ Voice studio</a><a href="/sing" class="on">🎤 Sing (just for fun)</a></nav></header>
+<main>
+  <div class="card">
+    <h2>1 · Pick the song</h2>
+    <div class="row"><button class="primary" id="pickSong">🎵 Choose the song's music…</button><span class="hint">A karaoke or instrumental version (MP3, M4A, WAV, even a video). Or skip it and sing on your own.</span></div>
+    <div class="song" id="songBox" style="display:none"><span class="icon">🎶</span><div style="flex:1;min-width:0"><b id="songName"></b><span class="hint" id="songMeta"></span></div><button id="noSong" title="Sing without music">✕</button></div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Sing</h2>
+    <button id="recBig">🎤<br>Start singing</button>
+    <div id="recInfo">
+      <div id="recTime" style="display:none">0:00</div>
+      <div id="recLive" style="display:none;max-width:420px;margin:8px auto">
+        <div class="hint" style="text-align:left">Your mic</div><div class="bar"><div id="micBar"></div></div>
+        <div class="hint" style="text-align:left;margin-top:8px" id="songPosLabel">Song</div><div class="bar"><div id="songBar" style="background:var(--pink)"></div></div>
+      </div>
+      <p class="hint" id="recHint">🎧 Wear <b>wired headphones</b>: the music plays in them while you sing, and it won't leak into your mic. The recording stops by itself when the song ends.</p>
+    </div>
+  </div>
+
+  <div class="card" id="take">
+    <h2>3 · Your song</h2>
+    <div class="player">
+      <button id="playBtn" disabled>▶</button>
+      <div id="wavebox"><canvas id="wave"></canvas></div>
+      <div id="times">0:00 / 0:00</div>
+    </div>
+    <div class="label">Auto-tune <span id="keyUsed"></span></div>
+    <div class="row">
+      <div class="seg" id="tuneSeg">
+        <button data-a="off">Off</button><button data-a="35" class="on">Natural</button><button data-a="65">Strong</button><button data-a="100">Robot 🤖</button>
+      </div>
+      <select id="keySel" title="Song key"></select>
+    </div>
+    <div class="hint" style="margin-top:6px">Natural fixes off notes and keeps your vibrato. Robot is the famous hard auto-tune effect. If notes jump to the wrong place, set the key to "Every note".</div>
+    <div class="grid">
+      <div><div class="label">Music volume <span id="levV">60</span></div><input type="range" id="lev" min="0" max="100" value="60"></div>
+      <div><div class="label">Voice echo <span id="echoV">Small room</span></div><input type="range" id="echo" min="0" max="100" value="35"></div>
+      <div><div class="label">Voice volume <span id="volV">0 dB</span></div><input type="range" id="vol" min="-6" max="6" step="1" value="0"></div>
+      <div><div class="label">Line up voice and music <span id="nudgeV">0 ms</span></div><input type="range" id="nudge" min="-500" max="500" step="10" value="0">
+        <div class="hint">Voice behind the music? Move right. Voice ahead? Move left.</div></div>
+    </div>
+    <div class="row" style="margin-top:18px">
+      <button class="primary" id="saveBtn" disabled>💾 Save my song</button>
+      <select id="fmt"><option value="m4a">M4A (phone-friendly)</option><option value="mp3">MP3</option><option value="wav">WAV (best quality)</option></select>
+      <button id="again">🎤 Sing it again</button>
+    </div>
+    <div id="status"></div>
+  </div>
+</main>
+<audio id="aud" preload="auto"></audio>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+let S = {}, BK = null, take = null, mode = "35", rendering = 0, timer = null;
+function status(t, err=false, spin=false){ $("status").innerHTML = (spin?'<span class="spin"></span>':'') + t; $("status").classList.toggle("err", err); }
+
+fetch("/api/setup").then(r => r.json()).then(s => {
+  S = s;
+  $("keySel").innerHTML = `<option value="auto">Key: auto</option><option value="chromatic">Every note</option>` + s.keys.map(k => `<option>${k}</option>`).join("");
+});
+
+// ---- 1 · the song ----
+function showSong(){
+  $("songBox").style.display = BK ? "flex" : "none";
+  if (BK){ $("songName").textContent = BK.name; $("songMeta").textContent = `${fmt(BK.duration)} · key ${BK.key_label}${BK.sure ? "" : " (not sure)"}`; }
+  $("recBig").innerHTML = BK ? "🎤<br>Start singing" : "🎤<br>Start singing<br><small style='font-weight:500'>(no music)</small>";
+}
+$("pickSong").onclick = async () => {
+  const r = await fetch("/api/open-backing", {method: "POST"});
+  if (!r.ok) return alert((await r.json().catch(()=>({}))).detail || "Couldn't open that file.");
+  const j = await r.json(); if (j.cancelled) return;
+  BK = j; showSong(); if (take) schedule(0);
+};
+$("noSong").onclick = () => { BK = null; showSong(); if (take) schedule(0); };
+showSong();
+
+// ---- 2 · record ----
+let rec = null, chunks = [], stream = null, music = null, tick = null, t0 = 0, syncMs = null, outLat = 0, keep = true, ctx = null;
+$("recBig").onclick = () => rec ? stopRec(true) : startRec();
+async function startRec(){
+  pause();
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1}}); }
+  catch (e) { return alert("Microphone blocked. Allow it in the browser's address bar (🔒 › Microphone) and try again."); }
+  chunks = []; keep = true; syncMs = null;
+  ctx = new AudioContext(); outLat = (ctx.outputLatency || ctx.baseLatency || 0) * 1000;
+  const an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(stream).connect(an); const buf = new Uint8Array(512);
+  rec = new MediaRecorder(stream, {mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : ""});
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = upload;
+  if (BK){
+    music = new Audio(BK.play); music.volume = 0.85;
+    rec.onstart = () => { const s = performance.now(); music.onplaying = () => { syncMs = performance.now() - s; music.onplaying = null; }; music.play(); };
+    music.onended = () => setTimeout(() => rec && stopRec(true), 1500);       // song over: stop by itself
+  }
+  rec.start(500); t0 = Date.now();
+  $("recBig").classList.add("on"); $("recBig").innerHTML = "■<br>Stop";
+  $("recTime").style.display = "block"; $("recLive").style.display = "block"; $("songPosLabel").style.display = $("songBar").parentNode.style.display = BK ? "" : "none";
+  $("recHint").innerHTML = BK ? "Sing along! Press Stop any time, or it stops when the song ends." : "Sing! Press Stop when you're done (up to 10 minutes).";
+  tick = setInterval(() => {
+    const s = (Date.now() - t0) / 1000; $("recTime").textContent = fmt(s); if (s > 600) stopRec(true);
+    an.getByteTimeDomainData(buf); let pk = 0; for (const v of buf) pk = Math.max(pk, Math.abs(v - 128) / 128);
+    $("micBar").style.width = Math.min(100, pk * 140) + "%"; $("micBar").style.background = pk > 0.9 ? "var(--bad)" : "var(--acc2)";
+    if (music && BK) $("songBar").style.width = Math.min(100, music.currentTime / BK.duration * 100) + "%";
+  }, 80);
+}
+function stopRec(k){
+  keep = k; clearInterval(tick); if (music){ music.pause(); music.onended = null; }
+  rec.stop(); stream.getTracks().forEach(t => t.stop()); ctx.close();
+  $("recBig").classList.remove("on"); showSong(); $("recLive").style.display = "none"; $("recTime").style.display = "none";
+  $("recHint").innerHTML = "🎧 Wear <b>wired headphones</b>: the music plays in them while you sing, and it won't leak into your mic. The recording stops by itself when the song ends.";
+}
+async function upload(){
+  const withMusic = music != null && syncMs != null; music = null; rec = null;
+  if (!keep || !chunks.length) return;
+  $("take").style.display = "block"; status("Loading your singing…", false, true);
+  const d = new Date(), name = `Sing ${d.getHours()}-${String(d.getMinutes()).padStart(2,"0")}-${String(d.getSeconds()).padStart(2,"0")}.webm`;
+  const fd = new FormData(); fd.append("f", new Blob(chunks, {type: "audio/webm"}), name);
+  const r = await fetch("/api/upload", {method: "POST", body: fd});
+  if (!r.ok) return status((await r.json().catch(()=>({}))).detail || "Couldn't load the recording.", true);
+  take = await r.json(); take.auto = withMusic ? Math.round(syncMs + outLat) : 0; take.song = BK;
+  $("nudge").value = 0; $("nudgeV").textContent = "0 ms";
+  take.scrollIntoView && $("take").scrollIntoView({behavior: "smooth", block: "start"});
+  drawWave(); schedule(0);
+}
+
+// ---- 3 · your song ----
+function params(){
+  const v = S.sing_voice || {};
+  const echo = +$("echo").value;
+  return {...v, space: echo, echo: 10, title: take.song ? `${take.song.name.replace(/\.[^.]+$/, "")}` : "My singing",
+    advanced: null, voice_gain: +$("vol").value,
+    tune: {on: mode !== "off", key: $("keySel").value, amount: mode === "off" ? 0 : +mode},
+    backing: take.song ? {path: take.song.path, level: +$("lev").value, offset_ms: take.auto + +$("nudge").value} : null};
+}
+function schedule(ms = 600){ if (!take) return; clearTimeout(timer); timer = setTimeout(render, ms); }
+async function render(){
+  const my = ++rendering, wasPlaying = !$("aud").paused, pos = $("aud").currentTime;
+  const first = mode !== "off" && !take.tuned;
+  status(first ? `Auto-tuning your voice… the first time takes about ${Math.max(5, Math.round(take.duration / 4))} seconds.` : "Mixing your song…", false, true);
+  $("saveBtn").disabled = true;
+  const r = await fetch("/api/preview", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: take.path, params: params(), start: 0, length: take.duration, bed_at: 0})});
+  if (my !== rendering) return;
+  if (!r.ok){ const j = await r.json().catch(()=>({})); return status("Something went wrong: " + (j.detail || r.status), true); }
+  const j = await r.json(); if (mode !== "off") take.tuned = true;
+  $("keyUsed").textContent = j.key ? `using ${j.key}` : "";
+  $("aud").src = j.after; $("aud").currentTime = pos; $("playBtn").disabled = false; $("saveBtn").disabled = false;
+  if (wasPlaying) play();
+  status("Ready! Press ▶ to listen. Click the waveform to jump.");
+}
+function play(){ $("aud").play(); $("playBtn").textContent = "⏸"; loop(); }
+function pause(){ $("aud").pause(); $("playBtn").textContent = "▶"; }
+$("playBtn").onclick = () => $("aud").paused ? play() : pause();
+$("aud").onended = () => { $("playBtn").textContent = "▶"; drawWave(); };
+let raf; function loop(){ cancelAnimationFrame(raf); drawWave(); if (!$("aud").paused) raf = requestAnimationFrame(loop); }
+function drawWave(){
+  if (!take) return;
+  const c = $("wave"), dpr = devicePixelRatio || 1, w = c.clientWidth, h = 84; c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr);
+  const pk = take.peaks, n = pk.length, now = $("aud").currentTime || 0, px = now / take.duration * w;
+  for (let i = 0; i < n; i++){ const x = i / n * w, y = Math.max(1, pk[i] * (h / 2 - 4)); g.fillStyle = x <= px ? "#e86aa6" : "#4a5160"; g.fillRect(x, h / 2 - y, Math.max(1, w / n - .4), y * 2); }
+  g.fillStyle = "#fff"; g.fillRect(px, 0, 2, h);
+  $("times").textContent = `${fmt(now)} / ${fmt(take.duration)}`;
+}
+$("wavebox").onclick = e => { if (!take || !$("aud").src) return; const r = $("wave").getBoundingClientRect(); $("aud").currentTime = (e.clientX - r.left) / r.width * take.duration; if ($("aud").paused) play(); else drawWave(); };
+addEventListener("resize", drawWave);
+addEventListener("keydown", e => { if (e.code === "Space" && e.target.tagName !== "INPUT" && e.target.tagName !== "SELECT" && take){ e.preventDefault(); $("playBtn").click(); } });
+document.querySelectorAll("#tuneSeg button").forEach(b => b.onclick = () => {
+  mode = b.dataset.a; document.querySelectorAll("#tuneSeg button").forEach(x => x.classList.toggle("on", x === b)); schedule(0);
+});
+$("keySel").onchange = () => schedule(0);
+const ECHO = v => v < 8 ? "Dry" : v < 30 ? "Small room" : v < 55 ? "Studio" : v < 80 ? "Hall" : "Cathedral";
+$("lev").oninput = () => { $("levV").textContent = $("lev").value; schedule(); };
+$("echo").oninput = () => { $("echoV").textContent = ECHO(+$("echo").value); schedule(); };
+$("vol").oninput = () => { $("volV").textContent = `${+$("vol").value > 0 ? "+" : ""}${$("vol").value} dB`; schedule(); };
+$("nudge").oninput = () => { $("nudgeV").textContent = `${$("nudge").value} ms`; schedule(); };
+$("echoV").textContent = ECHO(35);
+$("again").onclick = () => { pause(); window.scrollTo({top: 0, behavior: "smooth"}); startRec(); };
+$("saveBtn").onclick = async () => {
+  $("saveBtn").disabled = true; status("Saving your song…", false, true);
+  const r = await fetch("/api/export", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: take.path, params: params(), fmt: $("fmt").value, label: "my cover"})});
+  $("saveBtn").disabled = false;
+  if (!r.ok){ const j = await r.json().catch(()=>({})); return status("Saving failed: " + (j.detail || r.status), true); }
+  const j = await r.json();
+  $("status").innerHTML = `🎉 Saved <b>${j.name}</b> in Desktop › Audio Studio Exports · <a href="#" id="rev" style="color:var(--acc)">Show in Finder</a>`; $("status").classList.remove("err");
+  $("rev").onclick = e => { e.preventDefault(); fetch("/api/reveal", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: j.out})}); };
+};
+</script>
+</body>
+</html>

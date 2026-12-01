@@ -18,9 +18,9 @@ PRESETS = {
     "Warm podcast": dict(noise=60, clarity=45, warmth=75, echo=40, space=0, punch=70, loudness="Meeting / podcast"),
     "Outdoor / noisy room": dict(noise=95, clarity=65, warmth=45, echo=20, space=0, punch=55, loudness="Instagram / YouTube"),
     "Natural (light touch)": dict(noise=35, clarity=40, warmth=50, echo=10, space=0, punch=30, loudness="Instagram / YouTube"),
-    # light noise removal (strong settings eat long sung notes), little echo cleaning, some room for the voice
-    "Singing": dict(noise=30, clarity=50, warmth=55, echo=10, space=35, punch=45, loudness="Instagram / YouTube"),
 }
+# the Sing page's voice: light noise removal (strong settings eat long sung notes), little echo cleaning, some room
+SING_VOICE = dict(noise=30, clarity=50, warmth=55, echo=10, space=35, punch=45, loudness="Instagram / YouTube")
 LOUDNESS = {"Instagram / YouTube": -14, "Meeting / podcast": -16, "Audiobook (ACX)": -18, "Film (quieter)": -20, "TV broadcast (EBU R128)": -23}
 TRUE_PEAK = {"Audiobook (ACX)": -3.5}                     # ACX wants peaks under −3 dB; everything else −1.5 dBTP
 
@@ -175,7 +175,7 @@ def render(path, p, start=None, length=None, out=None, bed_at=None, info=None):
     for name, level, duck in [(p.get("music"), p.get("music_level", 40), p.get("duck", 60)), (p.get("ambience"), p.get("ambience_level", 30), 0)]:
         if name and Path(name).exists(): bedlist.append((Path(name), level, duck))
     nsc = sum(1 for b in bedlist if b[2] > 0)
-    graph = [f"[0:a]volume={speech_gain(clean):.1f}dB,{voice_chain(s, adv)},aformat=channel_layouts=stereo[dry]"]
+    graph = [f"[0:a]volume={speech_gain(clean) + float(p.get('voice_gain') or 0):.1f}dB,{voice_chain(s, adv)},aformat=channel_layouts=stereo[dry]"]
     if s["space"] > 0:                                          # real convolution reverb, mixed under the dry voice
         inputs += ["-i", str(impulse(int(s["space"])))]; ir_idx = sum(1 for a in inputs if a == "-i") - 1
         wet = 0.08 + s["space"] / 100 * 0.42
