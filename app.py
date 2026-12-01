@@ -57,12 +57,15 @@ class Job(BaseModel):
     start: float = 0
     length: float = 20
     fmt: str = "same"
+    trim_in: float | None = None              # In/Out points (seconds); None = the whole file
+    trim_out: float | None = None
+    bed_at: float | None = None               # preview: where the music loop is at this window
 
 @app.post("/api/preview")
 def preview(j: Job):
     with lock:
         try:
-            after = engine.render(j.path, j.params, j.start, j.length)
+            after = engine.render(j.path, j.params, j.start, j.length, bed_at=j.bed_at)
             before = engine.original_window(j.path, j.start, j.length)
         except subprocess.CalledProcessError as e:
             raise HTTPException(500, (e.stderr or b"").decode()[-400:])
@@ -93,8 +96,12 @@ def export(j: Job):
     EXPORTS.mkdir(exist_ok=True)
     out = EXPORTS / f"{src.stem} - enhanced{ext}"; n = 2
     while out.exists(): out = EXPORTS / f"{src.stem} - enhanced {n}{ext}"; n += 1
+    dur = engine.probe(src)[0]
+    a = max(0.0, j.trim_in or 0.0); b = min(dur, j.trim_out if j.trim_out is not None else dur)
+    if b - a < 0.5: raise HTTPException(400, "The part between In and Out is too short.")
+    trimmed = a > 0.01 or b < dur - 0.01
     with lock:
-        try: engine.render(src, j.params, out=out)
+        try: engine.render(src, j.params, *((a, b - a) if trimmed else ()), out=out)
         except subprocess.CalledProcessError as e: raise HTTPException(500, (e.stderr or b"").decode()[-400:])
     return {"out": str(out), "name": out.name}
 

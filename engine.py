@@ -150,8 +150,9 @@ def settings(p):
     s["style"] = p.get("style") if p.get("style") in STYLES else None
     return s
 
-def render(path, p, start=None, length=None, out=None):
-    """Build the processed audio. p: slider dict + music/ambience choices + 'advanced'. start/length = preview window.
+def render(path, p, start=None, length=None, out=None, bed_at=None):
+    """Build the processed audio. p: slider dict + music/ambience choices + 'advanced'. start/length = preview window,
+    or the In/Out points on an export. bed_at = where the music/ambience loop starts (default: start).
     Returns the WAV path (preview) or the exported file path."""
     s = settings(p); adv = p.get("advanced") or {}
     src = extract(path); clean = denoise(src, int(s["noise"]))
@@ -173,7 +174,8 @@ def render(path, p, start=None, length=None, out=None):
     beds, k = [], 0
     total = length if length else dur
     for n, (bed, level, duck) in enumerate(bedlist):
-        inputs += ["-stream_loop", "-1", *(["-ss", f"{start % max(1, probe(bed)[0]):.2f}"] if start else []), "-i", str(bed)]
+        at = start if bed_at is None else bed_at
+        inputs += ["-stream_loop", "-1", *(["-ss", f"{at % max(1, probe(bed)[0]):.2f}"] if at else []), "-i", str(bed)]
         idx = sum(1 for a in inputs if a == "-i") - 1
         db = -42 + level / 100 * 32                             # level slider → −42 … −10 dB
         chain = f"[{idx}:a]aformat=channel_layouts=stereo,aresample={SR},volume={db:.1f}dB,atrim=0:{total:.2f},afade=t=in:d=1.5,afade=t=out:st={max(0, total - 2.5):.2f}:d=2.5"
@@ -190,8 +192,10 @@ def render(path, p, start=None, length=None, out=None):
         return out
     out = Path(out)
     if has_video and out.suffix.lower() in (".mp4", ".mov"):                                               # keep the picture untouched, replace the sound
-        run([FF, "-y", "-v", "error", *inputs, "-i", str(path), "-filter_complex", ";".join(graph),
-             "-map", f"{sum(1 for a in inputs if a == '-i')}:v:0", "-map", "[out]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-shortest", str(out)])
+        # trimmed: cut the picture at the same points; copying would snap to keyframes and drift from the sound
+        vcodec = ["-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p"] if win else ["-c:v", "copy"]
+        run([FF, "-y", "-v", "error", *inputs, *win, "-i", str(path), "-filter_complex", ";".join(graph),
+             "-map", f"{sum(1 for a in inputs if a == '-i')}:v:0", "-map", "[out]", *vcodec, "-c:a", "aac", "-b:a", "192k", "-ar", str(SR), "-shortest", str(out)])
     else:
         codec = ["-c:a", "pcm_s24le"] if out.suffix == ".wav" else ["-c:a", "aac", "-b:a", "192k"] if out.suffix == ".m4a" else ["-c:a", "libmp3lame", "-q:a", "2"]
         run([FF, "-y", "-v", "error", *inputs, "-filter_complex", ";".join(graph), "-map", "[out]", "-ar", str(SR), *codec, str(out)])

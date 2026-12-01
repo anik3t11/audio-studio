@@ -23,7 +23,11 @@ button.primary:disabled{opacity:.45;cursor:default}
 #drop.over{border-color:var(--acc);color:var(--text)}
 #drop b{color:var(--text)}
 #wavewrap{position:relative;height:110px;margin-top:6px;cursor:pointer;display:none}
-#wave{width:100%;height:110px;display:block}
+#wave{width:100%;height:110px;display:block;touch-action:none}
+.trimrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.trimrow button{padding:6px 11px;font-size:13.5px}
+.trimrow .keep{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
+.trimrow .keep b{color:var(--text)}
 .fileline{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
 .fileline .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hint{color:var(--dim);font-size:13px}
@@ -72,7 +76,14 @@ footer{position:fixed;left:0;right:0;bottom:0;background:rgba(15,17,21,.96);bord
         <div class="fileline"><span class="name" id="fname"></span><span><button class="recBtn">🎤 Record again</button> <button id="changeBtn">Change file</button></span></div>
         <div class="hint" id="fmeta"></div>
         <div id="wavewrap"><canvas id="wave"></canvas></div>
-        <div class="hint">Click the waveform to choose which 20 seconds to preview.</div>
+        <div class="trimrow">
+          <button id="inBtn" title="Start the export here (key I)">⟦ In here</button>
+          <button id="outBtn" title="End the export here (key O)">Out here ⟧</button>
+          <button id="autoTrim" title="Cut the quiet bits at the start and end">✂ Trim silence</button>
+          <button id="resetTrim">Reset</button>
+          <span class="keep" id="keep"></span>
+        </div>
+        <div class="hint">Drag the green <b>IN</b> and red <b>OUT</b> handles to keep only the part you want; the grey parts are left out of the export. Click between them to choose which 20 seconds to preview. "In here" / "Out here" use the spot that's playing.</div>
       </div>
     </div>
     <div class="card" id="presetCard">
@@ -148,7 +159,7 @@ const SL = [
   ["punch","Evenness","Evens out loud and soft words so nothing is lost."],
 ];
 const ADV = [["highpass","Low cut (Hz)",40,200,80],["low","Bass (dB)",-8,8,0],["mid","Boxiness (dB)",-8,4,-1.5],["presence","Presence (dB)",-4,10,3],["air","Air (dB)",-4,6,0],["comp_threshold","Compressor threshold (dB)",-40,-6,-22],["comp_ratio","Compressor ratio",1,8,3]];
-let S = {presets:{}, mine:{}, library:{}}, file = null, p = {}, start = 0, which = "after", timer = null, busy = false, current = null;
+let S = {presets:{}, mine:{}, library:{}}, file = null, p = {}, start = 0, inPt = 0, outPt = 0, which = "after", timer = null, busy = false, current = null;
 
 function slider(host, key, label, what, min=0, max=100, step=1, val=50, onchange){
   const d = document.createElement("div"); d.className = "slider";
@@ -224,11 +235,12 @@ fetch("/api/setup").then(r => r.json()).then(s => {
 function status(t, err=false, spin=false){ $("status").innerHTML = (spin?'<span class="spin"></span>':'') + t; $("status").classList.toggle("err", err); }
 function loaded(info){
   if (!info || info.cancelled) return;
-  file = info; start = 0;
+  file = info; start = 0; inPt = 0; outPt = info.duration;
   $("drop").style.display = "none"; $("fileinfo").style.display = "block"; $("wavewrap").style.display = "block";
   $("fname").textContent = info.name;
   $("fmeta").textContent = `${fmt(info.duration)} · ${info.video ? "video (picture is kept as it is)" : "audio"}`;
-  drawWave(); $("exportBtn").disabled = false; $("play").disabled = false; $("autoBtn").disabled = false; $("autoTags").innerHTML = ""; $("autoNote").textContent = "Best first step for any new recording."; schedule(0);
+  if (fromMic){ fromMic = false; trimSilence(); }
+  showKeep(); drawWave(); $("exportBtn").disabled = false; $("play").disabled = false; $("autoBtn").disabled = false; $("autoTags").innerHTML = ""; $("autoNote").textContent = "Best first step for any new recording."; schedule(0);
 }
 async function openDialog(){ status("Waiting for you to pick a file…", false, true); const r = await fetch("/api/open",{method:"POST"}); if (!r.ok) return status((await r.json()).detail || "Couldn't open that file.", true); const j = await r.json(); if (j.cancelled) return status(file ? "Ready." : "Choose a file to begin."); loaded(j); }
 $("openBtn").onclick = $("changeBtn").onclick = openDialog;
@@ -341,9 +353,10 @@ async function uploadRec(){
   status("Loading your recording…", false, true); const fd = new FormData(); fd.append("f", new Blob(recChunks, {type: "audio/webm"}), name);
   const r = await fetch("/api/upload", {method: "POST", body: fd});
   if (!r.ok){ $("drop").style.display = "block"; return status((await r.json().catch(()=>({}))).detail || "Couldn't load the recording.", true); }
-  loaded(await r.json());
+  fromMic = true; loaded(await r.json());   // a fresh recording starts with the quiet bits already trimmed
 }
 const fmt = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+const fmt2 = s => `${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,"0")}`;
 function drawWave(){
   const c = $("wave"), dpr = devicePixelRatio || 1, w = c.clientWidth, h = 110; c.width = w*dpr; c.height = h*dpr;
   const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0,0,w,h);
@@ -352,8 +365,55 @@ function drawWave(){
   for (let i = 0; i < n; i++){ const x = i / n * w, y = Math.max(1, pk[i] * (h/2 - 6)); const inWin = x >= x0 && x <= x1;
     g.fillStyle = inWin ? "#f0b54a" : "#4a5160"; g.fillRect(x, h/2 - y, Math.max(1, w/n - .4), y*2); }
   const a = cur(); if (a && a.src && !a.paused || a && a.currentTime > 0){ const px = (start + a.currentTime) / file.duration * w; g.fillStyle = "#fff"; g.fillRect(px, 0, 2, h); }
+  const xi = inPt / file.duration * w, xo = outPt / file.duration * w;
+  g.fillStyle = "rgba(10,12,16,.72)"; g.fillRect(0, 0, xi, h); g.fillRect(xo, 0, w - xo, h);   // left out of the export
+  for (const [x, col, label, right] of [[xi, "#4cc38a", "IN", false], [xo, "#ef5b5b", "OUT", true]]){
+    g.fillStyle = col; g.fillRect(x - 1.5, 0, 3, h);
+    g.font = "600 10px system-ui"; const tw = g.measureText(label).width + 8, bx = right ? x - tw : x;
+    g.fillRect(Math.max(0, Math.min(w - tw, bx)), 0, tw, 15); g.fillStyle = "#0f1115"; g.fillText(label, Math.max(0, Math.min(w - tw, bx)) + 4, 11);
+    g.fillStyle = col; g.fillRect(Math.max(0, Math.min(w - 8, x - 4)), h - 10, 8, 10);
+  }
 }
-$("wavewrap").onclick = e => { if (!file) return; const r = $("wave").getBoundingClientRect(); start = Math.max(0, Math.min(file.duration - 20, (e.clientX - r.left) / r.width * file.duration - 10)); if (file.duration < 20) start = 0; stop(); drawWave(); schedule(0); };
+// ---- In / Out points ----
+let fromMic = false, dragging = null;
+const winLen = () => Math.min(20, outPt - inPt);
+function fitWindow(){ start = Math.max(inPt, Math.min(outPt - winLen(), start)); }
+function showKeep(){
+  if (!file) return; const all = inPt < 0.05 && outPt > file.duration - 0.05;
+  $("keep").innerHTML = all ? `Keeping the whole ${fmt(file.duration)}` : `Keeping <b>${fmt2(inPt)} → ${fmt2(outPt)}</b> (${fmt(Math.round(outPt - inPt))} of ${fmt(file.duration)})`;
+}
+function setTrim(a, b, preview = true){
+  const d = file.duration; inPt = Math.max(0, Math.min(a, d - 0.5)); outPt = Math.min(d, Math.max(b, inPt + 0.5));
+  const old = start; fitWindow(); showKeep(); drawWave(); if (preview && start !== old){ stop(); schedule(300); }
+}
+function playhead(){ const a = cur(); return a && a.src ? start + a.currentTime : start; }
+function trimSilence(){                        // first and last moment with sound, with a little air either side
+  const pk = file.peaks, n = pk.length, dt = file.duration / n, on = i => pk[i] > 0.04;
+  let i = 0, j = n - 1; while (i < n && !on(i)) i++; while (j > i && !on(j)) j--;
+  if (i >= j) return false;
+  setTrim(Math.max(0, i * dt - 0.3), Math.min(file.duration, (j + 1) * dt + 0.4)); return true;
+}
+$("inBtn").onclick = () => file && setTrim(playhead(), outPt);
+$("outBtn").onclick = () => file && setTrim(inPt, playhead());
+$("autoTrim").onclick = () => { if (file && !trimSilence()) status("Couldn't find a quiet start or end to cut."); };
+$("resetTrim").onclick = () => file && setTrim(0, file.duration);
+function waveTime(e){ const r = $("wave").getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * file.duration; }
+$("wave").addEventListener("pointerdown", e => {
+  if (!file) return; const r = $("wave").getBoundingClientRect(), px = e.clientX - r.left;
+  const xi = inPt / file.duration * r.width, xo = outPt / file.duration * r.width;
+  const near = Math.min(Math.abs(px - xi), Math.abs(px - xo)) <= 10;
+  if (near){ dragging = Math.abs(px - xi) <= Math.abs(px - xo) ? "in" : "out"; $("wave").setPointerCapture(e.pointerId); return; }
+  const t = waveTime(e); if (t < inPt || t > outPt) return;      // grey parts aren't previewed
+  start = t - 10; fitWindow(); stop(); drawWave(); schedule(0);
+});
+$("wave").addEventListener("pointermove", e => {
+  if (!file) return;
+  if (dragging){ const t = waveTime(e); dragging === "in" ? setTrim(t, outPt, false) : setTrim(inPt, t, false); return; }
+  const r = $("wave").getBoundingClientRect(), px = e.clientX - r.left;
+  const near = [inPt, outPt].some(v => Math.abs(px - v / file.duration * r.width) <= 10);
+  $("wave").style.cursor = near ? "ew-resize" : "pointer";
+});
+$("wave").addEventListener("pointerup", () => { if (dragging){ dragging = null; stop(); schedule(0); } });
 addEventListener("resize", () => file && drawWave());
 
 // ---- preview ----
@@ -362,12 +422,12 @@ let seq = 0;
 async function previewNow(){
   const my = ++seq; const wasPlaying = !cur().paused; const pos = cur().currentTime; const sent = {...p};
   status("Updating preview…", false, true);
-  const r = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: file.path, params: params(), start, length: Math.min(20, file.duration)})});
+  const r = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: file.path, params: params(), start, length: winLen(), bed_at: start - inPt})});
   if (my !== seq) return;
   if (!r.ok){ const j = await r.json().catch(()=>({})); return status("Preview failed: " + (j.detail || r.status), true); }
   const j = await r.json(); stop();
   $("aBefore").src = j.before; $("aAfter").src = j.after; rendered = sent; flat(); live();
-  status(`Ready · previewing ${fmt(start)}–${fmt(start + Math.min(20, file.duration))}. Press ▶, and switch Before / After while it plays.`);
+  status(`Ready · previewing ${fmt(start)}–${fmt(start + winLen())}. Press ▶, and switch Before / After while it plays.`);
   if (wasPlaying){ for (const a of [$("aBefore"), $("aAfter")]) a.currentTime = pos; play(); }
 }
 const cur = () => which === "after" ? $("aAfter") : $("aBefore");
@@ -378,12 +438,12 @@ function stop(){ $("aBefore").pause(); $("aAfter").pause(); $("play").textConten
 $("play").onclick = () => { if (!cur().src) return; cur().paused ? play() : stop(); };
 function setWhich(w){ const playing = !cur().paused, t = cur().currentTime; which = w; $("bBefore").classList.toggle("on", w === "before"); $("bAfter").classList.toggle("on", w === "after"); other().pause(); cur().currentTime = t; if (playing) play(); }
 $("bBefore").onclick = () => setWhich("before"); $("bAfter").onclick = () => setWhich("after");
-addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.type !== "range") return; if (e.code === "Space"){ e.preventDefault(); $("play").click(); } if (e.key === "b" || e.key === "B") setWhich(which === "after" ? "before" : "after"); });
+addEventListener("keydown", e => { if (e.target.tagName === "INPUT" && e.target.type !== "range") return; if (e.code === "Space"){ e.preventDefault(); $("play").click(); } if (e.key === "b" || e.key === "B") setWhich(which === "after" ? "before" : "after"); if (e.key === "i" || e.key === "I") $("inBtn").click(); if (e.key === "o" || e.key === "O") $("outBtn").click(); });
 
 // ---- export & presets ----
 $("exportBtn").onclick = async () => {
-  if (busy) return; busy = true; $("exportBtn").disabled = true; status(`Exporting the full ${fmt(file.duration)}… this takes a few seconds per minute.`, false, true);
-  const r = await fetch("/api/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: file.path, params: params(), fmt: $("fmt").value})});
+  if (busy) return; busy = true; $("exportBtn").disabled = true; status(`Exporting ${fmt(Math.round(outPt - inPt))} (In → Out)… this takes a few seconds per minute.`, false, true);
+  const r = await fetch("/api/export", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: file.path, params: params(), fmt: $("fmt").value, trim_in: inPt, trim_out: outPt})});
   busy = false; $("exportBtn").disabled = false;
   if (!r.ok){ const j = await r.json().catch(()=>({})); return status("Export failed: " + (j.detail || r.status), true); }
   const j = await r.json();
