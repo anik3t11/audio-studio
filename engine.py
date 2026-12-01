@@ -18,6 +18,8 @@ PRESETS = {
     "Warm podcast": dict(noise=60, clarity=45, warmth=75, echo=40, space=0, punch=70, loudness="Meeting / podcast"),
     "Outdoor / noisy room": dict(noise=95, clarity=65, warmth=45, echo=20, space=0, punch=55, loudness="Instagram / YouTube"),
     "Natural (light touch)": dict(noise=35, clarity=40, warmth=50, echo=10, space=0, punch=30, loudness="Instagram / YouTube"),
+    # light noise removal (strong settings eat long sung notes), little echo cleaning, some room for the voice
+    "Singing": dict(noise=30, clarity=50, warmth=55, echo=10, space=35, punch=45, loudness="Instagram / YouTube"),
 }
 LOUDNESS = {"Instagram / YouTube": -14, "Meeting / podcast": -16, "Audiobook (ACX)": -18, "Film (quieter)": -20, "TV broadcast (EBU R128)": -23}
 TRUE_PEAK = {"Audiobook (ACX)": -3.5}                     # ACX wants peaks under −3 dB; everything else −1.5 dBTP
@@ -150,12 +152,21 @@ def settings(p):
     s["style"] = p.get("style") if p.get("style") in STYLES else None
     return s
 
-def render(path, p, start=None, length=None, out=None, bed_at=None):
+def render(path, p, start=None, length=None, out=None, bed_at=None, info=None):
     """Build the processed audio. p: slider dict + music/ambience choices + 'advanced'. start/length = preview window,
     or the In/Out points on an export. bed_at = where the music/ambience loop starts (default: start).
-    Returns the WAV path (preview) or the exported file path."""
+    p['tune'] = {on, key, amount}: auto-tune; p['backing'] = {path, level, offset_ms}: a song's music under the voice.
+    info (a dict) receives the key that was used. Returns the WAV path (preview) or the exported file path."""
     s = settings(p); adv = p.get("advanced") or {}
     src = extract(path); clean = denoise(src, int(s["noise"]))
+    tn, back = p.get("tune") or {}, p.get("backing") or {}
+    back_path = back.get("path") if back.get("path") and Path(back["path"]).exists() else None
+    if tn.get("on"):
+        import tune
+        k = tn.get("key", "auto")
+        if k == "auto" and back_path: k = tune.key_from_music(back_path)[0]
+        clean, k = tune.apply(clean, k, float(tn.get("amount", 40)))
+        if info is not None: info["key"] = k
     target = adv.get("lufs", LOUDNESS.get(s["loudness"], -14)); tp = TRUE_PEAK.get(s["loudness"], -1.5)
     dur, has_video = probe(path)
     win = ["-ss", f"{start:.2f}", "-t", f"{length:.2f}"] if start is not None else []
@@ -184,6 +195,14 @@ def render(path, p, start=None, length=None, out=None, bed_at=None):
             graph.append(f"[b{n}raw][sc{k}]sidechaincompress=threshold=0.015:ratio={2 + duck / 100 * 10:.1f}:attack=30:release=450:makeup=1[b{n}]"); k += 1
         else: graph.append(f"{chain}[b{n}]")
         beds.append(f"[b{n}]")
+    if back_path:                                               # the song's music: not looped, not ducked, lined up with the voice
+        t0 = (start or 0) - float(back.get("offset_ms", 0)) / 1000      # where the music is at the first moment we render
+        inputs += [*(["-ss", f"{t0:.3f}"] if t0 > 0 else []), "-i", str(back_path)]
+        idx = sum(1 for a in inputs if a == "-i") - 1
+        db = -30 + float(back.get("level", 60)) * 0.3              # level slider → −30 … 0 dB
+        delay = f",adelay={int(-t0 * 1000)}:all=1" if t0 < 0 else ""
+        graph.append(f"[{idx}:a]aformat=channel_layouts=stereo,aresample={SR},volume={db:.1f}dB{delay}[bk]")
+        beds.append("[bk]")
     mix = f"[v]{''.join(beds)}amix=inputs={1 + len(beds)}:duration=first:normalize=0" if beds else "[v]anull"
     graph.append(f"{mix},loudnorm=I={target}:TP={tp}:LRA=11,alimiter=limit={10 ** ((tp + 0.5) / 20):.3f}:level=disabled[out]")
     if out is None:

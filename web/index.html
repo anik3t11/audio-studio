@@ -121,6 +121,24 @@ footer{position:fixed;left:0;right:0;bottom:0;background:rgba(15,17,21,.96);bord
       </div>
       <p class="hint" id="lvHelp">In Zoom, Google Meet or Teams, choose <b>BlackHole 2ch</b> as the microphone. The sliders on the left change your live voice instantly. Tip: start with the "Meeting – clear voice" preset or ✨ Auto.</p>
     </div>
+    <div class="card" id="singCard">
+      <h2>🎵 Singing</h2>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="tuneOn"> <b>Auto-tune my voice</b></label>
+      <div id="tuneCtl" class="muted">
+        <div class="slider"><div class="top"><label>Song key</label><span class="val" id="keyUsed"></span></div>
+          <div class="what">Auto finds it from the song's music, or from your voice. If it sounds wrong, pick "Every note".</div><select id="tuneKey"></select></div>
+        <div id="tuneAmt"></div>
+      </div>
+      <div class="slider" style="margin-top:18px"><div class="top"><label>Song music (karaoke / instrumental)</label></div>
+        <div class="what">Plays in your headphones while you record, and is mixed under your voice when you export.</div>
+        <div class="row"><span id="bkName" class="hint" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">None chosen</span><button id="bkBtn">Choose…</button><button id="bkClear" title="Remove" style="display:none">✕</button></div></div>
+      <div id="bkCtl" class="muted">
+        <div class="hint" id="bkKey" style="margin-top:6px"></div>
+        <div id="bkLev"></div><div id="bkNudge"></div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="bkPlay" checked> Play it while I record</label>
+      </div>
+      <p class="hint" style="margin-top:12px">Tips: pick the <b>Singing</b> quick preset (light noise removal, a little room). Sing with <b>wired headphones</b> so the music doesn't get into your mic; Bluetooth ones lag, fix that with "Line up".</p>
+    </div>
     <div class="card" id="bgCard">
       <h2>4 · Background sound</h2>
       <div class="slider"><div class="top"><label>Music</label></div>
@@ -181,7 +199,9 @@ ADV.forEach(([k,l,mn,mx,v]) => advCtl[k] = slider($("adv"), k, l, "", mn, mx, k=
 $("advOn").onchange = () => { schedule(); lvUpdate(); }; $("loudness").onchange = () => { p.loudness = $("loudness").value; schedule(); };
 
 function params(){
-  const q = {...p, music: $("music").value || null, ambience: $("amb").value || null, loudness: $("loudness").value};
+  const q = {...p, music: $("music").value || null, ambience: $("amb").value || null, loudness: $("loudness").value,
+    tune: {on: $("tuneOn").checked, key: $("tuneKey").value, amount: TUNE.amount},
+    backing: BK ? {path: BK.path, level: BK.level, offset_ms: (BK.auto || 0) + BK.nudge} : null};
   if ($("advOn").checked){ q.advanced = {}; for (const k in advCtl) q.advanced[k] = +advCtl[k].querySelector("input").value; }
   return q;
 }
@@ -223,7 +243,8 @@ $("pm").onclick = () => libPlay($("pm"), $("music")); $("pa").onclick = () => li
 $("mySounds").onclick = e => { e.preventDefault(); fetch("/api/open-my-sounds",{method:"POST"}); };
 
 fetch("/api/setup").then(r => r.json()).then(s => {
-  S = s; $("loudness").innerHTML = s.loudness.map(l => `<option>${l}</option>`).join("");
+  S = s; $("tuneKey").innerHTML = `<option value="auto">Auto-detect</option><option value="chromatic">Every note (no key)</option>` + s.keys.map(k => `<option>${k}</option>`).join("");
+  $("loudness").innerHTML = s.loudness.map(l => `<option>${l}</option>`).join("");
   fillSelect($("music"), [["Built-in music", s.library.Music], ["My sounds", s.library["My sounds"]]], "No music");
   fillSelect($("amb"), [["Built-in ambience", s.library.Ambience], ["My sounds", s.library["My sounds"]]], "No ambience");
   drawPresets(); apply(s.presets["Cinematic narration"]); markPreset("Cinematic narration");
@@ -236,6 +257,8 @@ function status(t, err=false, spin=false){ $("status").innerHTML = (spin?'<span 
 function loaded(info){
   if (!info || info.cancelled) return;
   file = info; start = 0; inPt = 0; outPt = info.duration;
+  if (!fromRec && BK) BK.auto = 0;           // a file opened from disk wasn't recorded against the music: start lined up at 0
+  fromRec = false;
   $("drop").style.display = "none"; $("fileinfo").style.display = "block"; $("wavewrap").style.display = "block";
   $("fname").textContent = info.name;
   $("fmeta").textContent = `${fmt(info.duration)} · ${info.video ? "video (picture is kept as it is)" : "audio"}`;
@@ -296,7 +319,7 @@ async function lvDevices(){
   if (j.running) lvShow(true);
 }
 $("bhRefresh").onclick = e => { e.preventDefault(); lvDevices(); };
-function lvParams(){ const q = params(); delete q.loudness; delete q.music; delete q.ambience; return q; }
+function lvParams(){ const q = params(); delete q.loudness; delete q.music; delete q.ambience; delete q.tune; delete q.backing; return q; }
 function lvShow(on){
   LV.running = on; $("lvBtn").textContent = on ? "■ Stop clean mic" : "Start clean mic"; $("lvBtn").classList.toggle("primary", !on);
   $("lvMeters").style.display = on ? "block" : "none"; clearInterval(lvTimer);
@@ -319,8 +342,29 @@ let lvSend = null;
 function lvUpdate(){ if (!LV.running) return; clearTimeout(lvSend); lvSend = setTimeout(() => fetch("/api/live/params", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(lvParams())}), 120); }
 lvDevices();
 
+// ---- singing: auto-tune + the song's music ----
+let BK = null; const TUNE = {amount: 40};
+function singUi(){
+  $("tuneCtl").classList.toggle("muted", !$("tuneOn").checked); $("bkCtl").classList.toggle("muted", !BK);
+  $("bkName").textContent = BK ? BK.name : "None chosen"; $("bkName").title = BK ? BK.name : "";
+  $("bkKey").textContent = BK ? `Key of the music: ${BK.key_label}${BK.sure ? "" : " (not sure: check by ear)"}` : "";
+  $("bkClear").style.display = BK ? "" : "none";
+}
+slider($("tuneAmt"), "amount", "Correction: Natural ↔ Robot", "Low keeps your vibrato and glides gently onto the note. High snaps instantly: the famous hard auto-tune effect.", 0, 100, 1, 40, (k, v) => { TUNE.amount = v; schedule(900); });
+const bkLev = slider($("bkLev"), "level", "Music level", "", 0, 100, 1, 60, (k, v) => { if (BK){ BK.level = v; schedule(700); } });
+const bkNudge = slider($("bkNudge"), "nudge", "Line up (ms)", "If your voice is behind the music, move right; if ahead, move left.", -500, 500, 10, 0, (k, v) => { if (BK){ BK.nudge = v; schedule(900); } });
+$("tuneOn").onchange = () => { singUi(); if ($("tuneOn").checked && file) status("Listening to your notes… the first time takes about 15 seconds per minute of audio.", false, true); schedule(0); };
+$("tuneKey").onchange = () => schedule(0);
+async function setBacking(j){
+  if (!j || j.cancelled) return;
+  BK = {...j, level: 60, nudge: 0, auto: 0}; bkLev.set(60); bkNudge.set(0); singUi(); schedule(0);
+  status(`Song music loaded. Key: ${j.key_label}${j.sure ? "" : " (not sure; check it by ear)"}.`);
+}
+$("bkBtn").onclick = async () => { status("Waiting for you to pick the song's music…", false, true); const r = await fetch("/api/open-backing", {method: "POST"}); if (!r.ok) return status((await r.json().catch(()=>({}))).detail || "Couldn't open that file.", true); const j = await r.json(); if (j.cancelled) return status(file ? "Ready." : "Choose a file to begin."); setBacking(j); };
+$("bkClear").onclick = () => { BK = null; singUi(); schedule(0); };
+
 // ---- record from mic ----
-let rec = null, recChunks = [], recStream = null, recStart = 0, recTick = null, recKeep = true;
+let recWithMusic = null, rec = null, recChunks = [], recStream = null, recStart = 0, recTick = null, recKeep = true;
 document.querySelectorAll(".recBtn").forEach(b => b.onclick = startRec);
 async function startRec(){
   stop();
@@ -331,9 +375,14 @@ async function startRec(){
   rec = new MediaRecorder(recStream, {mimeType: MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : ""});
   rec.ondataavailable = e => e.data.size && recChunks.push(e.data);
   rec.onstop = uploadRec;
+  const sing = BK && $("bkPlay").checked; recSync = null;
+  if (sing){
+    const music = new Audio(BK.play); music.volume = 0.85; rec.music = music;
+    rec.onstart = () => { const t0 = performance.now(); music.onplaying = () => { recSync = performance.now() - t0; music.onplaying = null; }; music.play(); };
+  }
   rec.start(500); recStart = Date.now();
   $("drop").style.display = "none"; $("fileinfo").style.display = "none"; $("recbox").style.display = "block";
-  status("Recording… press Stop when you're done (up to 10 minutes).");
+  status(sing ? "Recording… sing along with the music in your headphones. Press Stop when you're done." : "Recording… press Stop when you're done (up to 10 minutes).");
   const ctx = new AudioContext(), an = ctx.createAnalyser(); an.fftSize = 512; ctx.createMediaStreamSource(recStream).connect(an);
   const buf = new Uint8Array(an.fftSize), c = $("meter"), g = c.getContext("2d");
   recTick = setInterval(() => {
@@ -342,9 +391,10 @@ async function startRec(){
     c.width = c.clientWidth; c.height = 36; g.fillStyle = "#2a2f3a"; g.fillRect(0, 0, c.width, 36);
     g.fillStyle = pk > 0.9 ? "#e5735c" : "#5ec2b7"; g.fillRect(0, 0, c.width * Math.min(1, pk * 1.4), 36);
   }, 60);
-  rec.ctx = ctx;
+  rec.ctx = ctx; rec.outLat = (ctx.outputLatency || ctx.baseLatency || 0) * 1000;
 }
-function endRec(keep){ recKeep = keep; clearInterval(recTick); rec.stop(); recStream.getTracks().forEach(t => t.stop()); rec.ctx.close(); $("recbox").style.display = "none"; }
+let recSync = null;
+function endRec(keep){ recKeep = keep; clearInterval(recTick); if (rec.music){ rec.music.pause(); recWithMusic = recSync != null ? recSync + rec.outLat : null; } else recWithMusic = null; rec.stop(); recStream.getTracks().forEach(t => t.stop()); rec.ctx.close(); $("recbox").style.display = "none"; }
 $("stopRec").onclick = () => endRec(true);
 $("cancelRec").onclick = () => { endRec(false); if (file) $("fileinfo").style.display = "block"; else $("drop").style.display = "block"; status(file ? "Ready." : "Choose a file to begin."); };
 async function uploadRec(){
@@ -353,7 +403,10 @@ async function uploadRec(){
   status("Loading your recording…", false, true); const fd = new FormData(); fd.append("f", new Blob(recChunks, {type: "audio/webm"}), name);
   const r = await fetch("/api/upload", {method: "POST", body: fd});
   if (!r.ok){ $("drop").style.display = "block"; return status((await r.json().catch(()=>({}))).detail || "Couldn't load the recording.", true); }
-  fromMic = true; loaded(await r.json());   // a fresh recording starts with the quiet bits already trimmed
+  // a fresh recording starts with the quiet bits trimmed (not when singing over music: the intro belongs to the song)
+  fromMic = recWithMusic == null; fromRec = true;
+  if (BK){ BK.auto = recWithMusic != null ? Math.round(recWithMusic) : 0; BK.nudge = 0; bkNudge.set(0); }
+  loaded(await r.json());
 }
 const fmt = s => `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
 const fmt2 = s => `${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,"0")}`;
@@ -375,7 +428,7 @@ function drawWave(){
   }
 }
 // ---- In / Out points ----
-let fromMic = false, dragging = null;
+let fromMic = false, fromRec = false, dragging = null;
 const winLen = () => Math.min(20, outPt - inPt);
 function fitWindow(){ start = Math.max(inPt, Math.min(outPt - winLen(), start)); }
 function showKeep(){
@@ -426,6 +479,7 @@ async function previewNow(){
   if (my !== seq) return;
   if (!r.ok){ const j = await r.json().catch(()=>({})); return status("Preview failed: " + (j.detail || r.status), true); }
   const j = await r.json(); stop();
+  $("keyUsed").textContent = j.key ? `using ${j.key}` : "";
   $("aBefore").src = j.before; $("aAfter").src = j.after; rendered = sent; flat(); live();
   status(`Ready · previewing ${fmt(start)}–${fmt(start + winLen())}. Press ▶, and switch Before / After while it plays.`);
   if (wasPlaying){ for (const a of [$("aBefore"), $("aAfter")]) a.currentTime = pos; play(); }

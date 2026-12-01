@@ -44,12 +44,32 @@ def upload(f: UploadFile):
         p.unlink(); p = wav
     return info(p)
 
+@app.post("/api/open-backing")
+def open_backing():
+    """Choose the song's music (karaoke / instrumental). Returns its key and a copy the browser can play while you record."""
+    r = subprocess.run(["osascript", "-e", 'POSIX path of (choose file with prompt "Choose the song\'s music (karaoke or instrumental)")'], capture_output=True, text=True)
+    if r.returncode: return {"cancelled": True}
+    return backing_info(r.stdout.strip())
+
+@app.get("/api/backing")
+def backing_info(path: str):
+    import tune
+    src = Path(path)
+    dur, _ = engine.probe(src)
+    if dur <= 0: raise HTTPException(400, "This file has no audio I can read.")
+    st = src.stat(); play = engine.WORK / f"play_{engine.key(src, st.st_mtime, st.st_size)}.m4a"
+    if not play.exists():
+        subprocess.run([engine.FF, "-y", "-v", "error", "-i", str(src), "-vn", "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", str(play)], check=True)
+    k, conf = tune.key_from_music(str(src))
+    return {"path": str(src), "name": src.name, "duration": dur, "key": k, "key_label": tune.label(k), "sure": conf > 0.05, "play": f"/api/file/{play.name}"}
+
 @app.get("/api/setup")
 def setup():
     lib = {k: [{"name": p.stem, "path": str(p)} for p in sorted((LIB / k).glob("*")) if p.suffix.lower() in (".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg")]
            for k in ("Music", "Ambience", "My sounds")}
     mine = json.loads(MINE.read_text()) if MINE.exists() else {}
-    return {"presets": engine.PRESETS, "styles": engine.STYLE_PRESETS, "mine": mine, "loudness": list(engine.LOUDNESS), "library": lib}
+    import tune
+    return {"keys": tune.KEYS, "presets": engine.PRESETS, "styles": engine.STYLE_PRESETS, "mine": mine, "loudness": list(engine.LOUDNESS), "library": lib}
 
 class Job(BaseModel):
     path: str
@@ -65,11 +85,14 @@ class Job(BaseModel):
 def preview(j: Job):
     with lock:
         try:
-            after = engine.render(j.path, j.params, j.start, j.length, bed_at=j.bed_at)
+            used = {}
+            after = engine.render(j.path, j.params, j.start, j.length, bed_at=j.bed_at, info=used)
             before = engine.original_window(j.path, j.start, j.length)
         except subprocess.CalledProcessError as e:
             raise HTTPException(500, (e.stderr or b"").decode()[-400:])
-    return {"before": f"/api/file/{before.name}", "after": f"/api/file/{after.name}"}
+    import tune
+    k = used.get("key")
+    return {"before": f"/api/file/{before.name}", "after": f"/api/file/{after.name}", "key": tune.label(k) if k else None}
 
 @app.get("/api/auto")
 def auto(path: str):
